@@ -1,7 +1,8 @@
-package adb_homework_4;
+package adb_homework_4.Task_2;
 
 import java.util.ArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Extends Java's runnable Interface with an additional rollback() method. And other stuff you need to manage transactions and avoid or release deadlocks.
@@ -10,7 +11,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * @author b1074672
  *
  */
-public abstract class  Transaction implements Runnable{
+public abstract class TransactionDeadlockPrevention implements Runnable{
 	/**
 	 * In this list you should manage all the read locks the transaction currently holds.
 	 */
@@ -23,11 +24,14 @@ public abstract class  Transaction implements Runnable{
 	 * true should indicate that the transaction was rolled back and thus needs t be started again.
 	 */
 	AtomicBoolean isRolledBack = new AtomicBoolean(false);
+	static final AtomicLong TimestampTrack = new AtomicLong(); // timestamptracking for timestamp based deadlock prevention
+	volatile long timestamp = TimestampTrack.incrementAndGet();
 
 	public boolean begin_of_transaction() {
 		//clear just in case there are locks remaining from last execution attemp
 		myReadLocks.clear();
 		myWriteLocks.clear();
+		isRolledBack.set(false);
 		return true;
 	}
 	

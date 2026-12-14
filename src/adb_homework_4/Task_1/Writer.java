@@ -1,4 +1,4 @@
-package adb_homework_4;
+package adb_homework_4.Task_1;
 
 import java.util.ArrayList;
 import java.util.Arrays;

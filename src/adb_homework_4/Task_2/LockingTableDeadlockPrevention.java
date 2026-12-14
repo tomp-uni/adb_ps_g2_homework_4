@@ -1,10 +1,11 @@
-package adb_homework_4;
+package adb_homework_4.Task_2;
 
 import java.util.Random;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
  * 
@@ -29,7 +30,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 # THE SOFTWARE.
 */
 
-public class LockingTable {
+public class LockingTableDeadlockPrevention {
 	/** Number of Writer tasks updating the DB concurrently. */
 	static int numTasks			= 10;
 	/** Number of update statements per tasks. */
@@ -37,11 +38,11 @@ public class LockingTable {
 	/**
 	 * These are the transactions issuing only write locks.
 	 */
-	final Writer[] myWriter;
+	final WriterDeadlockPrevention[] myWriter;
 	static final int THOUSAND = 1000;
 	/** Parameter scaling the write cost in update()*/
 	static final long ADDITIONAL_WRITE_COST = 10;
-	
+
 	Random rand = new Random(123456);
 	int numTuples = 5*THOUSAND*THOUSAND;
 	/** maximum value of data_value attribute*/
@@ -51,12 +52,12 @@ public class LockingTable {
 	 */
 	AtomicInteger tasksFinished;
 	public static final int NOT_MODIFIED = -1;
-	
+
 	/** Shall we start the reader task?*/
 	boolean runReader = true;
 	/** Shall we start the writer task?*/
 	boolean runWriter = true;
-	
+
 	/******************* Begin Table and pseudo schema ********************/
 	/**
 	 * tableData[tid] gives me the tid'th tuple.
@@ -69,9 +70,9 @@ public class LockingTable {
 	static final int DATA_VALUE 	= 1;
 	/**  Attribute offset of MODIFIED_BY in tuple, i.e., use tuple[MODIFIED_BY]	 */
 	static final int MODIFIED_BY 	= 2;
-	
+
 	/******************* Begin SQL isolation levels ********************/
-	
+
 	/** Definition according to SQL standard: No Islation */
 	static final int READ_UN_COMMITED	= 0;
 	/** Definition according to SQL standard:  Nonrepeatable reads and phantom reads possible*/
@@ -84,24 +85,30 @@ public class LockingTable {
 	final int isolationLevel;
 	static final String[] LOCK_LEVEL_NAMES = {"READ_UN_COMMITED",  "READ_COMMITED" , "REPEATABLE_READ" , "SERIAL"};
 	//static final long ADDTIONAL_QUERY_COST = 1;//For Thread.sleep()
-	
+
 	/******************* Begin locking stuff ********************/
-	
+
 	/** Read/Write lock for each tuple. Use functions getReadLock(), getWriteLock, releaseReadLock, releaseWriteLock */
 	private final Semaphore rowLocks[];
 	/** Table lock for serial execution. */
 	private final Semaphore table_lock = new Semaphore(1, true);//only one Table can access, FIFO guarantee.
 	long TIME_OUT = 5;//seconds
-	
-	public LockingTable(final int isolation_level){
+
+	//** Timestamp based protocol behavior, true = oldest transactions are favored, false = newest transactions are favored */
+	static boolean favorOld = true;
+	/** Reference to who holds the lock on each tuple */
+	private AtomicReferenceArray<TransactionDeadlockPrevention> lockOwner;
+
+	public LockingTableDeadlockPrevention(final int isolation_level){
 		System.out.println("Creating Table with isolation level "+LOCK_LEVEL_NAMES[isolation_level] +" with "+numTuples+" tuples");
 		this.isolationLevel = isolation_level;
 		this.tasksFinished 	= new AtomicInteger(0);
-		this.myWriter 		= new Writer[numTasks];
+		this.myWriter 		= new WriterDeadlockPrevention[numTasks];
 		
 		this.tableData 		= new double[numTuples][3];	//three attributes
 		this.rowLocks 		= new Semaphore[numTuples];	//one for each tuple
-		
+		this.lockOwner		= new AtomicReferenceArray<TransactionDeadlockPrevention>(numTuples);
+
 		System.out.print("Creating DB ");
 		//insert data and prepare locks
 		for(int i=0;i<numTuples;i++){
@@ -118,11 +125,11 @@ public class LockingTable {
 	void startWriters(ThreadPoolExecutor executor) {
 		//create them
 		for(int i=0;i<numTasks;i++) {
-			myWriter[i] = new Writer(i, this); 
+			myWriter[i] = new WriterDeadlockPrevention(i, this);
 		}
 	
 		//start them
-		for(Writer task : myWriter) {
+		for(WriterDeadlockPrevention task : myWriter) {
 			System.out.println("Starting "+task);
 			executor.execute((Runnable) task);
 		}
@@ -144,7 +151,7 @@ public class LockingTable {
 				  (ThreadPoolExecutor) Executors.newFixedThreadPool(numTasks);
 		
 		if(runReader) {
-			Reader r = new Reader(this);   
+			ReaderDeadlockPrevention r = new ReaderDeadlockPrevention(this);
 			executor.execute((Runnable) r);
 		}
 		
@@ -174,10 +181,10 @@ public class LockingTable {
 		isolation_level = REPEATABLE_READ;
 		//isolation_level = READ_COMMITED;
 		//isolation_level = READ_UN_COMMITED;
-		LockingTable.numTasks = 10;// On my machine 10 tasks is enough plenty of deadlocks for REPEATABLE_READ isolation level. XXX-set it before creating LockingTable
+		LockingTableDeadlockPrevention.numTasks = 10;// On my machine 10 tasks is enough plenty of deadlocks for REPEATABLE_READ isolation level. XXX-set it before creating LockingTable
 		
 		//Create DB
-		LockingTable b = new LockingTable(isolation_level);
+		LockingTableDeadlockPrevention b = new LockingTableDeadlockPrevention(isolation_level);
 
 		//Parameters relevant for experimentation
 		//b.run_reader = false;//set it to true if you want only writers to start.
@@ -226,7 +233,34 @@ public class LockingTable {
 		double[] tuple = this.tableData[tid];
 		System.arraycopy(beforeImage, 0, tuple, 0, tuple.length);//copy beforeImage into tuple
 	}
-	
+
+	/**
+	 * Try to get a lock.
+	 * During waiting, ask lockholder with lower priority (depending on favorOld = true/false) to rollback
+	 * @return false if t itself had to rollback / true if t got the lock
+	 * @param tid
+	 * @param permits
+	 * @param t
+	 * */
+	public boolean try_to_get_lock (final int tid, final int permits, TransactionDeadlockPrevention t) {
+		try {
+			while (!t.isRolledBack()) {
+				if (this.rowLocks[tid].tryAcquire(permits, TIME_OUT, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+					lockOwner.set(tid, t);
+					return true;
+				}
+
+				TransactionDeadlockPrevention lockHolder = lockOwner.get(tid);
+				if (lockHolder != null && (favorOld ? t.timestamp < lockHolder.timestamp : t.timestamp > lockHolder.timestamp)) {
+					lockHolder.isRolledBack.set(true);
+				}
+			}
+		} catch (InterruptedException e) {
+			e.printStackTrace();
+		}
+		return false;
+	}
+
 	/**
 	 * Exclusively lock the table. Do not forget to release this lock. There is no check for row locks. So, do not mix the isolation levels.
 	 */
@@ -239,36 +273,27 @@ public class LockingTable {
 	}
 	
 	/**
-	 * Get a non exclusive lock on this tuple. It uses one permit of the Semaphore. 
-	 * The calling Thread notifies you every TIME_OUT seconds when it is still waiting.
+	 * Try to get a non exclusive lock on this tuple. It uses one permit of the Semaphore.
 	 * @param tid
 	 */
-	public void getReadLock(final int tid, Transaction t){
-		//try as long as we get this permit nd report every time_out second that I am still waiting
-		try {
-			while(!this.rowLocks[tid].tryAcquire(TIME_OUT, java.util.concurrent.TimeUnit.SECONDS)) {
-				System.out.println(t.toString()+" Waiting for read lock of tuple "+tid+ " Deadlock?");
-			}
-			t.readLockGranted(tid);
-		} catch (InterruptedException e) {
-			e.printStackTrace();
+	public boolean getReadLock(final int tid, TransactionDeadlockPrevention t){
+		if (!try_to_get_lock(tid, 1, t)) {
+			return false;
 		}
+		t.readLockGranted(tid);
+		return true;
 	}
 	
 	/**
-	 * Get an exclusive lock, by using all permits.
-	 * The calling Thread notifies you every TIME_OUT seconds when it is still waiting.
+	 * Try to get an exclusive lock, by using all permits.
 	 * @param tid
 	 */
-	public void getWriteLock(final int tid,  Transaction t){
-		try {
-			while(!this.rowLocks[tid].tryAcquire(numTasks,TIME_OUT, java.util.concurrent.TimeUnit.SECONDS)) {
-				System.out.println(t.toString()+" Waiting for write lock of tuple "+tid+ " Deadlock?");
-			}
-			t.writeLockGranted(tid);
-		} catch (InterruptedException e) {
-			e.printStackTrace();
+	public boolean getWriteLock(final int tid,  TransactionDeadlockPrevention t){
+		if (!try_to_get_lock(tid, numTasks, t)) {
+			return false;
 		}
+		t.writeLockGranted(tid);
+		return true;
 	}
 	
 	/**
@@ -276,6 +301,7 @@ public class LockingTable {
 	 * @param tid
 	 */
 	public void releaseReadLock(final int tid){
+		lockOwner.set(tid, null);
 		this.rowLocks[tid].release();
 	}
 	
@@ -284,6 +310,7 @@ public class LockingTable {
 	 * @param tid
 	 */
 	public void releaseWriteLock(final int tid){
+		lockOwner.set(tid, null);
 		this.rowLocks[tid].release(numTasks);
 	}
 	
