@@ -1,0 +1,68 @@
+Benchmarks done with standard settings (10 numTasks (which is also the thread pool size), 100 numQueriesPerTask, 5.000.000 numTuples, 50.0f maxValue).
+Code: Task_1 package = unchanged starter. Machine: Ryzen 5 7600X, Windows 10, Java 21, measured 2026-12-18, 3 runs per level.
+Note: Thread.sleep(10) in update() takes ~15.7 ms on this machine, so absolute times are ~45% higher than Tom's (sleep granularity), the ratios are the same.
+(Time = entire task execution time, Time in [] = avg run time of reader queries | num of reader queries | num of uncommitted data | num of non repeatable reads)
+
+USE_TABLE_LOCKS  = 15752 ms [5240 ms | 3 q] / 15733 ms [5233 ms | 3 q] / 15736 ms [5234 ms | 3 q] = 15740 ms [5236 ms | 3 q | 0 uc | 0 nrr]
+
+REPEATABLE_READ  = deadlock in every run (5 of 5 runs, killed after 20-25 s). The reader waits for a row a writer holds, all 9 running writers wait for rows
+                   the reader has already read-locked (e.g. reader waits for tuple 221526, writers wait for tuples 2737 ... 207555). No result.
+
+READ_COMMITED    = 3451 ms [3361 ms | 1 q | 52 nrr] / 3424 ms [3347 ms | 1 q | 52 nrr] / 3412 ms [3410 ms | 1 q | 52 nrr] = 3429 ms [3373 ms | 1 q | 0 uc | 52 nrr]
+
+READ_UN_COMMITTED = 3227 ms [22 ms | 145 q | 72563 uc | 504 nrr] / 3220 ms [21 ms | 148 q | 74591 uc | 517 nrr] / 3225 ms [21 ms | 149 q | 75388 uc | 497 nrr] = 3224 ms [21 ms | 147 q | 74181 uc | 506 nrr]
+
+Anomalies are exactly the ones allowed per level: uncommitted reads only in READ_UN_COMMITTED, non repeatable reads only in READ_UN_COMMITTED and READ_COMMITED.
+
+Why the total times look like this:
+- One update costs ~15.7 ms (sleep). USE_TABLE_LOCKS runs all 10 x 100 = 1000 updates one after the other: 1000 x 15.7 ms = ~15.7 s.
+- The thread pool has numTasks = 10 threads, but 11 jobs are submitted (1 reader + 10 writers), and the reader is submitted first.
+  So only 9 writers run at the same time, the 10th starts when the first one finishes -> 2 "waves": 2 x 100 x 15.7 ms = ~3.2 s (READ_UN_COMMITTED, READ_COMMITED).
+- READ_COMMITED: the reader is alone ~170 ms per query (measured with no writers). With writers it needs ~3.4 s, because it waits at every row a writer
+  has write-locked until that writer commits. So it only finishes 1 query while the writers run.
+- READ_UN_COMMITTED: the reader never waits (no locks), ~21 ms per query -> ~147 queries.
+
+_____________________________________________________________
+
+
+a) Shortly explain: How does the locking ensure the desired isolation level?
+
+Every row has a Semaphore with numTasks (=10) permits. A read lock takes 1 permit, a write lock takes all 10 permits.
+So many read locks can be held at the same time (shared), but a write lock is only granted when nobody holds any permit, and while it is held nobody
+else gets one (exclusive). The semaphores are fair (FIFO), so a waiting writer is not overtaken by new readers.
+
+- READ_UN_COMMITTED: no locks at all (neither reader nor writers). The reader sees values of writers that have not committed yet (uncommitted reads)
+  and values that change between its two scans (non repeatable reads).
+- READ_COMMITED: writers take a write lock on each row before updating it and keep all write locks until they commit (long write locks).
+  The reader takes a read lock per row, reads it and releases it immediately (short read locks). It can never read a row that is write-locked,
+  so it never sees uncommitted data. But between scan 1 and scan 2 a writer can lock, change and commit a row -> non repeatable reads are possible.
+- REPEATABLE_READ: writers as in READ_COMMITED. The reader keeps every read lock from scan 1 until it has read the row again in scan 2
+  (2-phase locking for the reader). No writer can change a row in between -> no non repeatable reads. Phantoms would still be possible
+  (no predicate locks), but there are no inserts/deletes here.
+- USE_TABLE_LOCKS (SERIAL): one table lock (Semaphore with 1 permit). Each transaction takes it for its whole run, so transactions run one
+  after the other -> no anomaly at all, but no concurrency.
+
+The writers set their "comitted" flag before they release their locks; otherwise the reader could see a finished write as "uncommitted".
+
+_____________________________________________________________
+
+
+b) What is the smallest number of writer tasks such that you do not observe deadlocks? For experimentation use setting numQueriesPerTask member in the LockingTable:
+
+(measured with REPEATABLE_READ, 3 runs per setting; a run counts as deadlock if "Deadlock?" is printed, i.e. a thread waits > 5 s)
+
+numTasks = 10:  numQueriesPerTask = 1, 2       -> no deadlock (3 of 3 runs, ~210 ms)
+                numQueriesPerTask = 3, 5, 10, 20 -> deadlock (3 of 3 runs)
+numQueriesPerTask = 100: numTasks = 2, 3        -> deadlock (2 of 2 runs)
+                         numTasks = 1           -> cannot be tested: the pool has 1 thread, the reader takes it and loops until all writers are
+                                                   done, so the writer never starts (READ_COMMITED "finishes" only because the reader runs out of
+                                                   memory after ~35 queries: it never clears its myReadLocks list, 10M entries per query).
+
+Answer: with the default 100 queries per task there is no number of writers without deadlocks. numTasks = 2 already deadlocks, and that is only
+1 writer running at a time next to the reader (pool size). So the deadlock is between the reader and the writers, not between writers:
+- the reader holds read locks on every row it has scanned and wants the next row,
+- a writer holds a write lock on a row the reader has not reached yet and wants a row the reader has already read-locked.
+With 1 query per task a deadlock is impossible (a writer never waits while it holds a lock). With 2 it is possible in theory, but did not happen
+with the fixed seed (Random(123456)), with 3 or more it happens in every run. The exact threshold depends on the seed and the machine speed.
+Writers alone hardly ever conflict: with 10 x 100 random rows out of 5.000.000 no two writers share a row at all. Even with 10 x 1000 rows
+(10 shared rows) and the reader switched off, the writers finished without a deadlock (37798 ms, only long waits).

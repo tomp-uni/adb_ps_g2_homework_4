@@ -1,0 +1,112 @@
+Benchmarks done with standard settings (10 numTasks (which is also the thread pool size), 100 numQueriesPerTask, 5.000.000 numTuples, 50.0f maxValue).
+Code: Task_2 package incl. the changes on branch "aamir" (start timestamps + rollback counters, see "Changes" below).
+Machine: Ryzen 5 7600X, Windows 10, Java 21, measured 2026-12-18, 3 runs per setting. Same machine/day as Task_1_aamir.txt, so directly comparable.
+(Time = entire task execution time, Time in [] = avg run time of reader queries | num of reader queries | num of uncommitted data | num of non repeatable reads
+ | rollbacks of writers / of the reader)
+"Rollbacks" = number of aborts (wounds) that were rolled back and restarted. Final table state was checked after every run (see correctness).
+
+Favor Old Tasks (favorOld = true, older transaction aborts a younger lock holder):
+
+USE_TABLE_LOCKS   = 15746 ms [5232 ms | 3 q] / 15761 ms [5237 ms | 3 q] / 15732 ms [5227 ms | 3 q] = 15746 ms [5232 ms | 3 q | 0 uc | 0 nrr | 0 / 0 rb]
+
+REPEATABLE_READ   = 4175 ms [1366 ms | 3 q] / 4069 ms [1341 ms | 3 q] / 4160 ms [1361 ms | 3 q] = 4135 ms [1356 ms | 3 q | 0 uc | 0 nrr | 18 / 5 rb]
+
+READ_COMMITED     = 9271 ms [3091 ms | 3 q | 14 nrr] / 8743 ms [2916 ms | 3 q | 14 nrr] / 8863 ms [2949 ms | 3 q | 14 nrr] = 8959 ms [2985 ms | 3 q | 0 uc | 14 nrr | 204 / 0 rb]
+
+READ_UN_COMMITTED = 3221 ms [21 ms | 147 q] / 3236 ms [21 ms | 149 q] / 3233 ms [21 ms | 148 q] = 3230 ms [21 ms | 148 q | 74453 uc | 494 nrr | 0 / 0 rb]
+
+
+Favor New Tasks (favorOld = false, younger transaction aborts an older lock holder):
+
+USE_TABLE_LOCKS   = 15726 ms [5230 ms | 3 q] / 15743 ms [5235 ms | 3 q] / 15735 ms [5229 ms | 3 q] = 15735 ms [5231 ms | 3 q | 0 uc | 0 nrr | 0 / 0 rb]
+
+REPEATABLE_READ   = 3491 ms [3383 ms | 1 q] / 3385 ms [3352 ms | 1 q] / 3393 ms [3381 ms | 1 q] = 3423 ms [3372 ms | 1 q | 0 uc | 0 nrr | 0 / 5.3 rb]
+
+READ_COMMITED     = 3387 ms [3303 ms | 1 q | 26 nrr] / 3392 ms [3297 ms | 1 q | 14 nrr] / 3392 ms [3310 ms | 1 q | 26 nrr] = 3390 ms [3303 ms | 1 q | 0 uc | 22 nrr | 0 / 0 rb]
+
+READ_UN_COMMITTED = 3227 ms [21 ms | 149 q] / 3228 ms [21 ms | 149 q] / 3227 ms [21 ms | 149 q] = 3227 ms [21 ms | 149 q | 75191 uc | 495 nrr | 0 / 0 rb]
+
+
+Writer-vs-writer conflicts (REPEATABLE_READ, reader switched off: runReader = false, numQueriesPerTask = 1000 -> 10 rows are shared by two writers):
+
+Favor Old  = 44158 ms / 44255 ms / 44232 ms = 44215 ms | 6 writer rollbacks in every run
+Favor New  = 50835 ms / 50856 ms / 50780 ms = 50824 ms | 6 writer rollbacks in every run
+Task 1     = 37798 ms (1 run) | no deadlock with this seed, only long waits ("Deadlock?" printed 10 times = waits > 5 s)
+
+_____________________________________________________________
+
+
+Comparison with Task 1
+
+- USE_TABLE_LOCKS and READ_UN_COMMITTED: unchanged code paths, same numbers as Task 1 (15740 ms / 3224 ms). No locks to conflict on -> no rollbacks.
+- REPEATABLE_READ: Task 1 deadlocks in every run, Task 2 finishes in every run (4135 ms favor old, 3423 ms favor new) with 0 anomalies.
+- READ_COMMITED: favor new = Task 1 (3390 ms vs 3429 ms, 0 rollbacks: the reader only ever waits, nobody is aborted).
+  Favor old is 2.6x slower (8959 ms) because of ~204 writer restarts (see below).
+- Writers only (no reader): Task 2 is slower than Task 1 (44 s / 51 s vs 38 s). With this seed Task 1 has no cycle, it just waits.
+  Task 2 aborts a writer as soon as it waits for a lower-priority holder, even if there would be no deadlock, and the aborted writer has to redo
+  its updates (6 rollbacks). This is the price of prevention: it also aborts transactions that would not have deadlocked.
+  Favor new is slower than favor old with the same number of rollbacks; the time lost depends on how many updates the aborted writer had already
+  done (not measured).
+
+Where do the conflicts come from?
+- With the default settings no two writers share a row (10 x 100 random rows out of 5.000.000), so ALL rollbacks above are reader vs. writer.
+- The reader is one long transaction per query (two full scans). Its timestamp is taken when the query starts. The reader is submitted to the pool
+  first, so its first query is always the OLDEST transaction; all later queries start after the writers and are the YOUNGEST.
+- Favor old, READ_COMMITED: during query 1 the reader is the oldest. Every time it reaches a row a writer has write-locked it aborts that writer
+  (204 writer rollbacks). The restarted writer locks its rows again and is aborted again when the reader reaches them -> writers make almost no
+  progress until the reader's first query is done. That is exactly "favor old": a long-running old transaction is never stopped, younger ones are.
+- Favor old, REPEATABLE_READ: query 1 again aborts writers (18 writer rollbacks), later queries are the youngest and get aborted (5 reader rollbacks).
+  The reader gets 3 queries done (Task 1: deadlock).
+- Favor new: the reader's first query is the oldest, so it always loses: in REPEATABLE_READ the writers abort it 5-6 times (it holds read locks they
+  need), in READ_COMMITED it only waits. Writers are never aborted, so the writers run as fast as in Task 1, but the reader only finishes 1 query.
+
+_____________________________________________________________
+
+
+Include a short explanation why your implementation is correct (especially w.r.t. to correct synchronization) into the talk
+
+How it works (LockingTableDeadlockPrevention.try_to_get_lock):
+Each transaction has a timestamp (from a global AtomicLong). A transaction T that wants a lock tries tryAcquire with a 5 ms timeout. If the lock
+is still busy, it looks at the current holder H (lockOwner[tid]). If T has priority over H (favor old: T older, favor new: T younger), T sets
+H.isRolledBack = true ("wound"); otherwise T just keeps waiting. H checks this flag every time it asks for a lock (and every 5 ms while it waits).
+When it sees the flag it returns false, rollback() restores the before images and releases all locks, and the transaction starts again.
+
+1) No deadlock:
+   T only keeps waiting for a holder H that has HIGHER priority than T; a lower-priority holder gets aborted. Timestamps are unique (AtomicLong),
+   so priorities are a strict order. Every wait edge goes from lower to higher priority -> the wait-for graph can never have a cycle.
+   A wounded H that is itself waiting notices the flag within 5 ms and releases its locks, so T is never blocked for good.
+   Because tryAcquire uses a timeout, a waiting thread leaves the semaphore queue every 5 ms and re-checks the current holder,
+   so it cannot get stuck behind another waiter in the FIFO queue either.
+   Measured: 0 deadlocks in all runs (Task 1 REPEATABLE_READ: deadlock in every run).
+
+2) No starvation (favor old):
+   A restarted transaction keeps its ORIGINAL timestamp (taken once at the start of Writer.run(), not on restart). So it gets older relative to
+   everybody new and eventually is the oldest, which is never aborted. With favor new the opposite holds: the oldest transaction is aborted by
+   everybody, with a finite workload it simply finishes last; with an endless stream of new transactions it could starve.
+
+3) Rollback restores the data correctly:
+   - Writer.update_with_locks stores the before image of every row it updates (beforeImages[i] belongs to myWriteLocks[i]).
+   - rollback() first restores the before image and only THEN releases the write lock of that row. While the row is restored, the writer still
+     holds the exclusive lock, so nobody can read or write the aborted value.
+   - "comitted" is set before the locks are released, so a value is only visible to the reader after it is committed.
+   Measured: after every run the whole table was compared with the initial values (same seed): every row nobody wrote still has its initial value,
+   every written row was last written by a writer that committed and owns this row. 0 wrong rows in all 30 runs. REPEATABLE_READ: 0 uncommitted
+   and 0 non repeatable reads although the reader was aborted 5-6 times per run.
+
+4) Synchronization (which data is shared between threads and why it is safe):
+   - isRolledBack is an AtomicBoolean: set by another thread (the "wounder"), read by its owner -> the owner always sees the wound.
+   - timestamp is volatile: written by its owner at start, read by other threads when they compare priorities.
+   - lockOwner is an AtomicReferenceArray: set right after the lock is acquired, cleared right before it is released. It is only used to decide
+     WHOM to wound, never to protect data (the data is protected by the semaphores). If another thread reads a stale value, the worst case is
+     a missed wound (the waiter tries again after 5 ms) or one extra abort of a transaction that just restarted - never wrong data.
+   - myReadLocks, myWriteLocks, beforeImages are only accessed by the thread that owns the transaction -> no synchronization needed.
+   - The isRolledBack flag is reset in begin_of_transaction(), i.e. when the restarted transaction begins, after all its locks are released.
+
+Changes compared to the first version of Task 2 (all marked with "CHANGED" comments in the code):
+- Timestamp = start of the transaction (Writer.run(), each Reader query, in both variants), kept across restarts. Before, writers got it when the
+  object was created and the reader only in favor old, so whether the reader's first query was older or younger than the writers depended on thread
+  timing. Now the results are reproducible (same rollback counts in every run).
+  Side effect: favor old READ_COMMITED got slower (first version: ~3.5 s with 6-11 writer rollbacks, measured 2026-12-16), because the reader's first
+  query is now always the oldest and wins every conflict (see above). This is what "favor old" means; we keep it and show it as a result.
+- Rollback counters (writerRollbacks / readerRollbacks), printed at the end of run(), as evidence that aborts happen and are handled.
+- favorOld switch moved into main() next to the isolation level; TIME_OUT comment corrected (milliseconds, not seconds).

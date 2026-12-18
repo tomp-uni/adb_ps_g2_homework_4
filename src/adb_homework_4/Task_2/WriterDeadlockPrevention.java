@@ -74,6 +74,7 @@ public class WriterDeadlockPrevention extends TransactionDeadlockPrevention  {
 
 	@Override
 	public void run() {
+		timestamp = TimestampTrack.incrementAndGet(); // CHANGED: start timestamp, taken once and kept across restarts (with favorOld this prevents starvation: it eventually is the oldest)
 		if(table.isolationLevel == LockingTableDeadlockPrevention.USE_TABLE_LOCKS) {
 			table.getTableLock();		// (1) Exclusively lock the table
 			update();					// (2) Do the work
@@ -147,6 +148,7 @@ public class WriterDeadlockPrevention extends TransactionDeadlockPrevention  {
 
 	@Override
 	public boolean rollback() {
+		LockingTableDeadlockPrevention.writerRollbacks.incrementAndGet(); // CHANGED: count aborts as evidence for the report
 		for(int i=0;i<this.myWriteLocks.size();i++) {
 			//XXX assumes that index i belongs to the same tuple
 			int tid = this.myWriteLocks.get(i);
