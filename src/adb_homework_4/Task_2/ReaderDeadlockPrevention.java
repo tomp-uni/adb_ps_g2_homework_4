@@ -58,17 +58,17 @@ public class ReaderDeadlockPrevention extends TransactionDeadlockPrevention {
 				read();
 				table.releaseTableLock();
 			}else if(table.isolationLevel == LockingTableDeadlockPrevention.REPEATABLE_READ) {
-				if (LockingTableDeadlockPrevention.favorOld) { // Needed only for favorOld=true because reader would otherwise always be the latest timestamp in favor new transactions
-					timestamp = TimestampTrack.incrementAndGet();
-				}
+				// CHANGED: every query is a new transaction -> new start timestamp in BOTH variants (was only for favorOld).
+				// It is kept when the query is restarted in the while loop below.
+				timestamp = TimestampTrack.incrementAndGet();
 
 				while(!read_repeatable()) {
 					rollback();
 				}
 			}else if(table.isolationLevel == LockingTableDeadlockPrevention.READ_COMMITED) {
-				if (LockingTableDeadlockPrevention.favorOld) { // Needed only for favorOld=true because reader would otherwise always be the latest timestamp in favor new transactions
-					timestamp = TimestampTrack.incrementAndGet();
-				}
+				// CHANGED: every query is a new transaction -> new start timestamp in BOTH variants (was only for favorOld).
+				// It is kept when the query is restarted in the while loop below.
+				timestamp = TimestampTrack.incrementAndGet();
 
 				while (!read_commited()) {
 					rollback();
@@ -226,6 +226,7 @@ public class ReaderDeadlockPrevention extends TransactionDeadlockPrevention {
 
 	@Override
 	public boolean rollback() {
+		LockingTableDeadlockPrevention.readerRollbacks.incrementAndGet(); // CHANGED: count aborts as evidence for the report
 		if(!myWriteLocks.isEmpty()) {
 			System.err.println("rollback(): Readers should not holds write locks");
 		}

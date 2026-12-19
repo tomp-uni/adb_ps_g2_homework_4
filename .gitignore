@@ -1,0 +1,4 @@
+# CHANGED: IDE / build output (IntelliJ), not part of the submission
+.idea/
+*.iml
+out/

@@ -98,6 +98,8 @@ public class LockingTableDeadlockPrevention {
 	static boolean favorOld = true;
 	/** Reference to who holds the lock on each tuple */
 	private AtomicReferenceArray<TransactionDeadlockPrevention> lockOwner;
+	/** CHANGED: number of rollbacks, printed at the end of run() as evidence that aborts happen and are handled */
+	static final AtomicInteger writerRollbacks = new AtomicInteger(), readerRollbacks = new AtomicInteger();
 
 	public LockingTableDeadlockPrevention(final int isolation_level){
 		System.out.println("Creating Table with isolation level "+LOCK_LEVEL_NAMES[isolation_level] +" with "+numTuples+" tuples");
@@ -172,6 +174,7 @@ public class LockingTableDeadlockPrevention {
 		}
 		stop = System.currentTimeMillis();
 		System.out.println("[DONE] Task execution after roughly "+(stop-start)+" ms finished: "+tasksFinished+" of "+numTasks);
+		System.out.println("Rollbacks: writers="+writerRollbacks+" reader="+readerRollbacks+" (favorOld="+favorOld+")"); // show the abort counts
 	}
 	
 	public static void main(String[] args){
@@ -182,6 +185,7 @@ public class LockingTableDeadlockPrevention {
 		//isolation_level = READ_COMMITED;
 		//isolation_level = READ_UN_COMMITED;
 		LockingTableDeadlockPrevention.numTasks = 10;// On my machine 10 tasks is enough plenty of deadlocks for REPEATABLE_READ isolation level. XXX-set it before creating LockingTable
+		LockingTableDeadlockPrevention.favorOld = true; // variant switch next to the isolation level (true = favor older, false = favor younger)
 		
 		//Create DB
 		LockingTableDeadlockPrevention b = new LockingTableDeadlockPrevention(isolation_level);

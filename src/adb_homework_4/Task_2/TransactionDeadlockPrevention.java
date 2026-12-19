@@ -25,7 +25,10 @@ public abstract class TransactionDeadlockPrevention implements Runnable{
 	 */
 	AtomicBoolean isRolledBack = new AtomicBoolean(false);
 	static final AtomicLong TimestampTrack = new AtomicLong(); // timestamptracking for timestamp based deadlock prevention
-	volatile long timestamp = TimestampTrack.incrementAndGet();
+	// CHANGED: timestamp is now taken when the transaction STARTS (Writer.run(), each Reader query), not when the
+	// object is created. Before, the reader's first timestamp could be older or newer than the writers' by chance
+	// (thread start vs. writer construction), which decided who wins. Start time is the textbook definition.
+	volatile long timestamp;
 
 	public boolean begin_of_transaction() {
 		//clear just in case there are locks remaining from last execution attemp

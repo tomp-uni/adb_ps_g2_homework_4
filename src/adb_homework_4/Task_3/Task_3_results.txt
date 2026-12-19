@@ -1,0 +1,160 @@
+Benchmarks done with standard settings (10 numTasks (which is also the thread pool size), 100 numQueriesPerTask, 5.000.000 numTuples, 50.0f maxValue), unless stated otherwise.
+Code: Task_3 package (copy of Task_2 + atomic lock-acquisition phase, see "Changes" below).
+Machine: Ryzen 5 7600X, Windows 10, Java 21, measured 2026-12-18, 3 runs per setting.
+(Time = entire task execution time, Time in [] = avg run time of reader queries | num of reader queries | failed lock attempts)
+"Failed lock attempts" = number of times a writer did not get ALL its locks at once, released them, waited and tried again.
+Rollbacks of writers and reader were 0 in every Task 3 run (nothing is ever aborted after writing). Final table state was checked after every run (see correctness).
+
+IMPORTANT - measurement note (Windows timer):
+update() simulates the write cost with Thread.sleep(10). On this machine sleep(10) really takes 15.7 ms, BUT only ~10.5-11 ms while any
+other thread sleeps a time that is not a multiple of 10 ms (Java/Windows then switches to a 1 ms timer for everybody). Measured:
+  sleep(10) alone: 15.67 ms | with a background thread doing sleep(10): 15.68 ms | ... doing sleep(7): 10.49 ms | ... doing sleep(1): 11.08 ms
+So a waiting strategy that sleeps e.g. 0-10 ms makes EVERY update ~30% cheaper and looks better than it is. Without correcting this, random
+0-10 ms looked like the clear winner (RR: 3061 ms vs. 3509 ms for a fixed 10 ms).
+Therefore all Task 3 numbers below (and the Task 2 numbers we compare with) were measured with the timer pinned to 1 ms for the whole run
+(a background thread doing sleep(1) in a loop, outside the homework code). Every update then costs ~11 ms in every run, so only the
+strategy is compared. Absolute times are therefore lower than in Task_1_results.txt / Task_2_results.txt (15.7 ms per update there).
+
+_____________________________________________________________
+
+
+Waiting strategies (REPEATABLE_READ, reader on, timer pinned):
+(WAIT_STRATEGY in main(): 0 = no sleep (Thread.yield), 1 = fixed WAIT_MS, 2 = random [0, WAIT_MS], 3 = exponential backoff with jitter: random [0, WAIT_MS * 2^attempt], capped at 2^6)
+
+0 yield          = 2821 ms [1390 ms | 2 q | 37902551 f] / 2720 ms [1354 ms | 2 q | 35561639 f] / 2734 ms [1362 ms | 2 q | 36643516 f] = 2758 ms [1369 ms | 2 q | ~36.7 million f]
+1 fixed 1 ms     = 2762 ms [1361 ms | 2 q | 4324 f] / 2648 ms [1302 ms | 2 q | 4111 f] / 2633 ms [1281 ms | 2 q | 3687 f] = 2681 ms [1315 ms | 2 q | 4041 f]
+1 fixed 10 ms    = 2748 ms [1351 ms | 2 q | 712 f] / 4351 ms [544 ms | 8 q | 989 f] / 2727 ms [1335 ms | 2 q | 838 f] = 3275 ms [2-8 q | 846 f]
+1 fixed 50 ms    = 2726 ms [1330 ms | 2 q | 180 f] / 2718 ms [1320 ms | 2 q | 180 f] / 7177 ms [322 ms | 22 q | 396 f] = 4207 ms [2-22 q | 252 f]
+2 random 0-1 ms  = 2639 ms [1295 ms | 2 q | 7339 f] / 2653 ms [1303 ms | 2 q | 8636 f] / 2645 ms [1299 ms | 2 q | 8493 f] = 2646 ms [1299 ms | 2 q | 8156 f]
+2 random 0-10 ms = 2634 ms [1293 ms | 2 q | 1482 f] / 3867 ms [1261 ms | 3 q | 2104 f] / 2620 ms [1290 ms | 2 q | 1533 f] = 3040 ms [2-3 q | 1706 f]
+2 random 0-50 ms = 4647 ms [384 ms | 12 q | 431 f] / 6292 ms [366 ms | 17 q | 563 f] / 4028 ms [801 ms | 5 q | 348 f] = 4989 ms [5-17 q | 447 f]
+3 exp. backoff   = 37191 ms [117 ms | 316 q | 365 f] / 25225 ms [114 ms | 220 q | 296 f] / 67610 ms [109 ms | 619 q | 409 f] = 43342 ms [220-619 q | 357 f]
+  (exponential backoff with WAIT_MS = 10, i.e. waits up to 640 ms)
+
+Same in READ_COMMITED (timer pinned): every strategy ~2.5 s with 0 failed lock attempts, 1 reader query, 3 non repeatable reads:
+0 yield = 2519 ms | 1 fixed 10 ms = 2458 ms | 2 random 0-10 ms = 2490 ms | 3 exp. backoff = 2520 ms   (3 runs each, 0 failed attempts in all 12 runs)
+
+Do the waiting strategies have an observable impact on performance?
+YES in REPEATABLE_READ, NO in READ_COMMITED.
+
+Why: in REPEATABLE_READ the reader read-locks the table row by row and keeps every lock until the end of its 2nd scan, then releases all and
+immediately starts the next query at row 0. A writer needs all 100 of its rows free at the same moment, and its lowest row is around the first
+1% of the table. So a writer only gets in during short "windows": right after the reader restarted (before it passes the writer's lowest row,
+~1 ms), or while the reader is stuck behind another writer and all of the writer's rows lie beyond the reader's position.
+The waiting strategy decides how often a writer checks for such a window:
+- yield (no sleep) never misses a window -> fast, but ~37 million failed attempts = 10 threads spinning at 100% CPU. On this 12-core machine
+  that is free; on a machine with fewer cores the spinning would slow down the reader and the writers doing real work.
+- short waits (fixed 1 ms, random 0-1 ms) still check ~1000 times per second -> catch (almost) every window, with only a few thousand attempts.
+  Random 0-1 ms was the fastest and most stable (2639-2653 ms) -> chosen as the default in main().
+- 10 ms and 50 ms: usually fine, but in some runs a writer sleeps through a window; the reader then starts its next query and locks the rows
+  again -> the writers stall and the reader runs many more queries (8, 22 instead of 2). The longer the wait, the more often this happens.
+- exponential backoff is by far the worst (25-68 s): after a few failures a writer sleeps up to 640 ms and almost always misses the window.
+  Meanwhile the reader runs free (220-619 queries) -> the writers starve. Backoff helps when EQUAL competitors collide (everybody steps
+  back, one gets through), but here the competitor is the reader, which never backs off and locks the table again immediately.
+- fixed vs. random with the same average wait made no visible difference: randomness helps when two WRITERS fail on each other and would retry
+  in lockstep, but with the default settings no two writers share a row (see writer-only test below for the case where they do).
+In READ_COMMITED the reader holds only ONE row at a time and releases it immediately, so a writer practically never finds one of its rows locked:
+every writer gets all its locks at the first try (0 failed attempts) and the waiting strategy is never used.
+(Note: with only 3 runs, the "1 of 3 runs stalls" effects at 10 / 50 ms are an indication, not an exact rate.)
+
+_____________________________________________________________
+
+
+Compare the performance of your solution for Task 2 & 3 for different number of numQueriesPerTask
+(REPEATABLE_READ, timer pinned for all three, Task 3 = random 0-1 ms; Task 2 = Task_2 package as committed)
+(Time [avg reader query | reader queries | Task 2: rollbacks writers / reader, Task 3: failed lock attempts])
+
+numQueriesPerTask = 10:
+Task 2 favor old = 905 ms [282 ms | 3 q | 20 / 2 rb] / 910 ms [284 ms | 3 q | 20 / 2 rb] / 920 ms [298 ms | 3 q | 20 / 2 rb] = 912 ms [288 ms | 3 q | 20 / 2 rb]
+Task 2 favor new = 403 ms [350 ms | 1 q | 0 / 2 rb] / 411 ms [351 ms | 1 q | 0 / 2 rb] / 404 ms [357 ms | 1 q | 0 / 3 rb] = 406 ms [353 ms | 1 q | 0 / 2.3 rb]
+Task 3           = 705 ms [312 ms | 2 q | 318 f] / 703 ms [317 ms | 2 q | 311 f] / 706 ms [310 ms | 2 q | 299 f] = 705 ms [313 ms | 2 q | 309 f]
+
+numQueriesPerTask = 100:
+Task 2 favor old = 3024 ms [1000 ms | 3 q | 18 / 5 rb] / 2925 ms [967 ms | 3 q | 18 / 5 rb] / 2938 ms [980 ms | 3 q | 21 / 5 rb] = 2962 ms [982 ms | 3 q | 19 / 5 rb]
+Task 2 favor new = 2516 ms [2514 ms | 1 q | 0 / 5 rb] / 2423 ms [2412 ms | 1 q | 0 / 5 rb] / 2522 ms [2455 ms | 1 q | 0 / 6 rb] = 2487 ms [2460 ms | 1 q | 0 / 5.3 rb]
+Task 3           = 2739 ms [1347 ms | 2 q | 8155 f] / 2730 ms [1345 ms | 2 q | 8426 f] / 2727 ms [1345 ms | 2 q | 8416 f] = 2732 ms [1346 ms | 2 q | 8332 f]
+
+numQueriesPerTask = 1000:
+Task 2 favor old = 45516 ms [15168 ms | 3 q | 28 / 20 rb] / 44314 ms [14747 ms | 3 q | 28 / 20 rb] / 45538 ms [15150 ms | 3 q | 28 / 19 rb] = 45123 ms [15022 ms | 3 q | 28 / 19.7 rb]
+Task 2 favor new = 27303 ms [27302 ms | 1 q | 1 / 9 rb] / 27161 ms [27085 ms | 1 q | 1 / 9 rb] / 26589 ms [26527 ms | 1 q | 1 / 9 rb] = 27018 ms [26971 ms | 1 q | 1 / 9 rb]
+Task 3           = 34166 ms [8532 ms | 4 q | 33194 f] / 34227 ms [11402 ms | 3 q | 32622 f] / 34616 ms [11528 ms | 3 q | 42901 f] = 34336 ms [10487 ms | 3.3 q | 36239 f]
+
+Writers only (runReader = false, numQueriesPerTask = 1000 -> 10 rows are shared by two writers, the only setting with writer-writer conflicts):
+Task 2 favor old = 33435 ms | 6 rb / 33166 ms | 6 rb / 32963 ms | 6 rb = 33188 ms | 6 writer rollbacks
+Task 2 favor new = 37979 ms | 5 rb / 38262 ms | 5 rb / 38338 ms | 6 rb = 38193 ms | 5.3 writer rollbacks
+Task 3           = 35396 ms | 40809 f / 34082 ms | 39402 f / 34419 ms | 40967 f = 34632 ms | 40393 failed lock attempts
+
+Summary (avg total time / reader queries):
+                     Q = 10          Q = 100          Q = 1000          Q = 1000, writers only
+Task 2 favor old     912 ms / 3      2962 ms / 3      45123 ms / 3      33188 ms
+Task 2 favor new     406 ms / 1      2487 ms / 1      27018 ms / 1      38193 ms
+Task 3               705 ms / 2      2732 ms / 2      34336 ms / 3.3    34632 ms
+All runs: 0 deadlocks, 0 wrong rows in the final table, 0 uncommitted / non repeatable reads.
+
+Interpretation:
+- The ranking with the reader is the same for every numQueriesPerTask: Task 2 favor new is the fastest for the writers, Task 2 favor old the
+  slowest, Task 3 in between (10: 705 ms, 100: 2732 ms, 1000: 34336 ms). The gap grows with numQueriesPerTask: in Task 2 favor old an aborted
+  writer loses all updates it has done so far, and with 1000 updates per writer that is a lot of wasted work (28 writer rollbacks -> 45 s).
+- For the reader it is the other way round: Task 2 favor new always gives it only 1 query (it is aborted 2-9 times), Task 3 gives it 2-4
+  queries and at Q=1000 even the fastest reader queries of all three (~10.5 s per query vs. ~15 s in favor old and ~27 s in favor new).
+- Writers only (writer-writer conflicts): Task 2 favor old 33.2 s < Task 3 34.6 s < Task 2 favor new 38.2 s. Here Task 3 is not the best:
+  when a writer finds one of its 1000 rows held by another writer, it cannot start ANY update until that writer has finished completely
+  (~11 s), while in Task 2 it already updates its other rows in the meantime and only aborts or waits at the shared row. In favor new the
+  aborted writer is the older one, which has probably done more updates already, so more work is lost (not measured).
+- The total time mostly measures the WRITERS, the number of reader queries measures the READER. The three solutions put the cost on different sides:
+  - Task 2 favor new is the fastest for the writers: writers are (almost) never aborted, the reader is (2-9 times) and only finishes 1 query.
+  - Task 2 favor old is the slowest for the writers: the reader's first query is the oldest transaction and aborts writers (19-28 rollbacks),
+    their updates done so far are wasted. In return the reader finishes 3 queries.
+  - Task 3 is in between: writers are never aborted and never waste an update (a failed attempt only costs lock/unlock calls,
+    no writes, no rollback), but they have to wait for a window in which the reader does not hold any of their rows. Reader: 2-4 queries.
+- Task 3 cannot deadlock and needs no timestamps, no wounding and no before images -> much simpler than Task 2. The price is that every writer
+  must know all its rows in advance (here: ids_to_update) and that it can wait a long time (or starve) if a long reader keeps its rows locked.
+
+_____________________________________________________________
+
+
+Why is the implementation correct (for the talk)
+
+How it works (WriterAtomic.update_with_locks):
+Phase 1: for every row in ids_to_update, try to get the write lock WITHOUT waiting (tryGetWriteLockNoWait = Semaphore.tryAcquire(numTasks)).
+If one row is not free right now, give back every lock taken so far, count a failed attempt, wait (strategy) and start phase 1 again.
+Phase 2: only when ALL locks are held, do the 100 updates, set "comitted", release all locks.
+
+1) No deadlock:
+   A deadlock needs "hold and wait" (Coffman condition). A writer never waits while it holds a lock: it either gets all locks at once or gives
+   them all back before it waits. The only transaction that waits while holding locks is the reader, and it only waits for a writer in phase 2,
+   which already holds everything it needs and finishes its 100 updates without waiting for anybody. So the wait-for graph only has edges
+   reader -> writer, and writers have no outgoing edges -> no cycle possible. Measured: 0 deadlocks in all runs.
+
+2) No rollback needed:
+   Nothing is written before all locks are held, so a failed attempt has nothing to undo (no before images). Rollbacks stayed 0 in every run.
+
+3) Data stays correct:
+   Updates happen only while the exclusive locks are held, and "comitted" is set before the locks are released (as in Task 1/2).
+   Measured: after every run the whole table was compared with the initial values (same seed): every row nobody wrote still has its initial
+   value, every written row was last written by a writer that committed and owns this row -> 0 wrong rows in all runs.
+   REPEATABLE_READ: 0 uncommitted and 0 non repeatable reads in all runs.
+
+4) Synchronization:
+   - A failed attempt releases exactly the locks in its own myWriteLocks list (only touched by its own thread), then clears the list.
+   - failedAttempts is an AtomicInteger; the random waits use ThreadLocalRandom (one generator per thread, no shared state).
+   - Semaphores, lockOwner and the "comitted" flags work as in Task 2.
+   - Note: tryAcquire() without timeout ignores the fair FIFO queue, so a writer can overtake a reader that is waiting for the same row.
+
+5) Not guaranteed: starvation / livelock.
+   A writer can fail again and again if one of its rows is always locked when it tries. Two writers can also block each other: A holds row x
+   and fails on y, B holds y and fails on x, both release and retry. Random waits make it unlikely that they retry in lockstep forever, but
+   there is no hard guarantee (unlike Task 2 favor old, where the oldest transaction always wins). With long waits we saw the writers starve
+   behind the REPEATABLE_READ reader (exponential backoff: up to 68 s).
+
+_____________________________________________________________
+
+
+Changes compared to Task_2 (all marked with "Task 3:" comments in the code)
+- New package Task_3, copy of Task_2 with "DeadlockPrevention" renamed to "Atomic" (so a diff Task_2 -> Task_3 shows only the real changes).
+- LockingTableAtomic.tryGetWriteLockNoWait(): get a write lock only if it is free right now, never wait.
+- WriterAtomic.update_with_locks(): phase 1 = get ALL locks without waiting (give all back on the first busy row), phase 2 = updates.
+  No before images any more.
+- WriterAtomic.waitBeforeRetry(): the 4 waiting strategies; chosen with WAIT_STRATEGY / WAIT_MS in main() (default: random 0-1 ms).
+- failedAttempts counter, printed at the end of run() together with the (always 0) rollback counters.
+- Removed from Task 2: timestamps and the wound logic in try_to_get_lock (the reader now simply waits) and the favorOld switch.
