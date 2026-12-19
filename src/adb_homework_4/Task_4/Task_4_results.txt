@@ -1,0 +1,116 @@
+Benchmarks done with standard settings (10 numTasks (which is also the thread pool size), 100 numQueriesPerTask, 5.000.000 numTuples, 50.0f maxValue), unless stated otherwise.
+Code: Task_4 package (copy of Task_2, abort by age replaced by a wait-for graph, see "Changes" below).
+Machine: Ryzen 5 7600X, Windows 10, Java 21, measured 2026-12-19, 3 runs per setting, timer pinned to 1 ms (one update = ~11 ms, see Task_3_results.txt).
+Tasks 1-3 were measured again in the same session, except the values marked with * (Task_3_results.txt, 2026-12-18, same settings).
+(Time = entire task execution time, Time in [] = avg run time of reader queries | num of reader queries | num of uncommitted data | num of non repeatable reads
+ | rollbacks of writers / of the reader). Every rollback belongs to exactly one detected deadlock.
+
+USE_TABLE_LOCKS   = 11824 ms [3929 ms | 3 q] / 11836 ms [3921 ms | 3 q] / 11576 ms [3850 ms | 3 q] = 11745 ms [3900 ms | 3 q | 0 uc | 0 nrr | 0 / 0 rb]
+
+REPEATABLE_READ   = 3629 ms [1201 ms | 3 q | 9 / 2 rb] / 2810 ms [1403 ms | 2 q | 7 / 1 rb] / 3078 ms [1516 ms | 2 q | 7 / 1 rb] = 3172 ms [1373 ms | 2.3 q | 0 uc | 0 nrr | 7.7 / 1.3 rb]
+                    (varies: 2810 - 3770 ms in 8 runs, depending on whether the reader finishes 2 or 3 queries)
+
+READ_COMMITED     = 2419 ms [2366 ms | 1 q | 14 nrr] / 2611 ms [2518 ms | 1 q | 14 nrr] / 2517 ms [2489 ms | 1 q | 14 nrr] = 2516 ms [2458 ms | 1 q | 0 uc | 14 nrr | 0 / 0 rb]
+
+READ_UN_COMMITTED = 2317 ms [21 ms | 103 q] / 2322 ms [21 ms | 106 q] / 2349 ms [21 ms | 106 q] = 2329 ms [21 ms | 105 q | 54264 uc | 506 nrr | 0 / 0 rb]
+
+_____________________________________________________________
+
+
+Comparison with Tasks 1-3 (avg total time / reader queries / rollbacks of writers + reader)
+
+                     RR, Q = 10          RR, Q = 100          RR, Q = 1000          RR, Q = 1000, writers only    RC, Q = 100
+Task 1               deadlock            deadlock             deadlock              28316 ms                      2571 ms / 1
+Task 2 favor old     924 ms / 3 / 22     3061 ms / 3 / 25     45123 ms* / 3 / 48    33188 ms* / 6 rb              4914 ms / 3 / 148
+Task 2 favor new     404 ms / 1 / 3      2515 ms / 1 / 5      27018 ms* / 1 / 10    38193 ms* / 5 rb              2479 ms / 1 / 0
+Task 3               674 ms / 2 / 0      2723 ms / 2 / 0      34336 ms* / 3 / 0     34632 ms* / 0 rb              2556 ms / 1 / 0
+Task 4               721 ms / 2 / 9      3172 ms / 2.3 / 9    28503 ms / 2 / 10     27786 ms / 0 rb               2516 ms / 1 / 0
+(RR = REPEATABLE_READ, RC = READ_COMMITED, Q = numQueriesPerTask)
+
+- Task 4 only aborts when there really is a deadlock. Where there is none, it is as fast as Task 1:
+  - READ_COMMITED: 0 rollbacks. The reader holds only one row and releases it before it asks for the next one, so it never waits while it
+    holds a lock and can never be part of a cycle. Task 2 favor old aborts writers 148 times here although nobody is deadlocked.
+  - Writers only, Q = 1000: the writers wait for each other, but without a cycle -> 0 rollbacks and the fastest of the four tasks that
+    handle deadlocks (27.8 s). Task 2 aborts and Task 3 cannot start a writer as long as one of its rows is taken.
+- REPEATABLE_READ with few updates: Task 4 is NOT the fastest. Real deadlocks between the reader and the writers are common here
+  (the reader holds everything it has read), and every deadlock costs the updates the aborted writer had already done.
+- REPEATABLE_READ, Q = 1000: close to the fastest solution (28.5 s vs. 27.0 s) and the reader finishes 2 queries instead of 1.
+
+_____________________________________________________________
+
+
+1. Wait-for graph (class WaitForGraph)
+   (lecture "Concurrency Control", slides 19-20: edge Ti -> Tj = Ti waits for Tj to release a data item, deadlock if and only if there is a cycle)
+
+a) Nodes: the running transactions, i.e. each writer and each query of the reader. A node exists from the start of the transaction until
+   its commit. An aborted transaction stays the same node (same timestamp) when it is restarted.
+
+b) Edges: T -> H means "T waits for a lock that H holds" (one direction only).
+   - Drawn when T did not get the lock within TIME_OUT (5 ms): T.waitsFor = row.
+   - Removed when T gets the lock or is aborted (T.waitsFor = NOT_WAITING) or when H releases the lock (lockOwner[row] = null).
+   The edge is not stored as an object, but derived: T.waitsFor gives the row, lockOwner[row] gives the holder. So releasing a lock
+   updates the graph automatically, nobody can forget to tell the graph about it.
+
+c) Who checks when: the waiting transaction itself, each time its 5 ms timeout expires. Transactions that get their locks immediately never
+   touch the graph. The check is synchronized, so only one check runs at a time and one cycle gets only one victim.
+
+Cycle detection: every transaction waits for at most one row and every row has at most one holder (there is only one reader). So each node
+has at most one outgoing edge and the search just follows the edges until it is back at the start (cycle) or at a transaction that does not
+wait (no cycle). At most numTasks = 10 transactions run at the same time -> at most 10 steps.
+
+2. Which transaction is aborted: the YOUNGEST in the cycle (largest start timestamp).
+   The lecture (slide 21) suggests the victim with the minimum cost, with the number of rollbacks as part of the cost against starvation. We use the
+   age instead: it is simpler and avoids starvation in the same way as wound-wait (slide 25: restart with the original timestamp).
+   Alternative we measured (not in the code): abort the one with the fewest updates. RR, Q = 100: 2494 ms, only 3-4 rollbacks. But the victim is
+   always the reader (it never updates anything), it finishes only 1 query and nothing protects it from starving. So we kept "youngest".
+
+3. Abort (total rollback, slide 21: abort the transaction and restart it): the victim sees its isRolledBack flag within 5 ms (it is waiting, like everybody in a cycle), stops waiting, restores the before
+   images and releases each lock after restoring the row (rollback() from Task 2).
+   Before it restarts it waits until the row it was waiting for is free (waitUntilFree). It holds no locks then, so this cannot cause a new
+   deadlock. Measured effect (RR, Q = 100): restarting at once ran into the same deadlock again and again, 22-33 rollbacks instead of 8-11.
+
+4. No starvation: the timestamp is taken once at the start and kept on restart. Only a finite number of transactions is older than T, so T
+   eventually is the oldest, and the oldest is never the youngest in a cycle -> it is not aborted any more and finishes.
+
+5. What we implemented first and how we tested it:
+   Step 1: Task_2 without its abort rule -> REPEATABLE_READ is stuck, 0 of 10 writers finish. So later success is due to the detection.
+   Step 2: graph and choice of the victim, step 3: rollback, step 4: restart (improved after measuring).
+   DeadlockDetectionTest (plain Java, run main()) tests from small to large:
+   - graph only: cycle of 2, cycle of 3, waiting chain without cycle (nobody may be aborted), waiting for a cycle one is not part of
+   - rollback only: old values are back, all locks are free
+   - two threads that always deadlock (a barrier makes sure both hold their first lock): exactly one is aborted, the younger one
+   - stress: 10 writers on only 1.000 rows, so the writers also deadlock with each other, once without and once with the reader.
+     All writers finish, all locks are free, final table correct, the reader sees no uncommitted and no non repeatable read.
+   Do the tests find errors? We broke the code on purpose in 6 ways (no restore, no detection, wrong victim, locks not released, abort without
+   cycle, endless search). The tests failed or hung in all 6 cases. The correct version passed 5 of 5 repetitions.
+   Note: without restoring the old values the final table was still correct, because the restarted writer writes the same rows again. So a
+   final-table check alone does not prove a correct rollback; the rollback test and the check for uncommitted reads do.
+
+_____________________________________________________________
+
+
+Why is the synchronization correct
+- The data is protected by the semaphores only (as in Task 2). waitsFor (volatile), isRolledBack (AtomicBoolean) and lockOwner
+  (AtomicReferenceArray) only decide WHO is aborted, so an outdated value can never lead to wrong data.
+- No deadlock is missed: in a real deadlock nobody moves, so all edges stay. Every member checks again every 5 ms and finds the cycle.
+- A transaction could be aborted without need: the check reads the graph while others run, so it could combine an old and a new edge into a
+  cycle that never existed. That costs one extra restart, but no wrong data.
+- If a victim on the path is already chosen, the check stops. So one deadlock does not abort two transactions.
+
+Limits
+- With more than one reader a row can have several holders. Then a node can have several outgoing edges, lockOwner would have to store all
+  holders and the search would have to be a depth-first search.
+- TIME_OUT = 5 ms was not varied.
+
+_____________________________________________________________
+
+
+Changes compared to Task_2 (marked with "Task 4:" comments in the code)
+- New package Task_4, copy of Task_2 with "DeadlockPrevention" renamed to "Detection".
+- New class WaitForGraph: follows the edges, finds the cycle, aborts the youngest transaction. printCycles prints every deadlock,
+  e.g. "Deadlock: T1 -> T7 -> T1, abort T7" (T7 = transaction with timestamp 7).
+- LockingTableDetection.try_to_get_lock(): after a timeout set the edge and check for a deadlock (instead of the abort by age, favorOld removed).
+- LockingTableDetection.waitUntilFree(): called by a victim before its restart.
+- TransactionDetection: new fields waitsFor and lostTuple.
+- numTuples is static, so that the tests can use a small table.
+- New class DeadlockDetectionTest.

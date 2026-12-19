@@ -1,6 +1,6 @@
 Benchmarks done with standard settings (10 numTasks (which is also the thread pool size), 100 numQueriesPerTask, 5.000.000 numTuples, 50.0f maxValue).
 Code: Task_2 package incl. the changes on branch "aamir" (start timestamps + rollback counters, see "Changes" below).
-Machine: Ryzen 5 7600X, Windows 10, Java 21, measured 2026-12-18, 3 runs per setting. Same machine/day as Task_1_aamir.txt, so directly comparable.
+Machine: Ryzen 5 7600X, Windows 10, Java 21, measured 2026-12-18, 3 runs per setting. Same machine/day as Task_1_results.txt, so directly comparable.
 (Time = entire task execution time, Time in [] = avg run time of reader queries | num of reader queries | num of uncommitted data | num of non repeatable reads
  | rollbacks of writers / of the reader)
 "Rollbacks" = number of aborts (wounds) that were rolled back and restarted. Final table state was checked after every run (see correctness).
@@ -89,9 +89,13 @@ When it sees the flag it returns false, rollback() restores the before images an
    - rollback() first restores the before image and only THEN releases the write lock of that row. While the row is restored, the writer still
      holds the exclusive lock, so nobody can read or write the aborted value.
    - "comitted" is set before the locks are released, so a value is only visible to the reader after it is committed.
-   Measured: after every run the whole table was compared with the initial values (same seed): every row nobody wrote still has its initial value,
-   every written row was last written by a writer that committed and owns this row. 0 wrong rows in all 30 runs. REPEATABLE_READ: 0 uncommitted
-   and 0 non repeatable reads although the reader was aborted 5-6 times per run.
+   Measured: the reader never saw uncommitted data in REPEATABLE_READ and READ_COMMITED, although writers were rolled back 18 (RR) and ~204 (RC)
+   times per run in favor old. If a rolled back row kept its aborted value, the reader would report it, because that writer has not committed.
+   Cross-check (2026-12-19): we removed the restore step on purpose. Then the reader reports uncommitted data in favor old: 74 (RR) and 484 (RC).
+   In favor new with the default settings no writer is ever rolled back, so these runs say nothing about restoring.
+   The final table was also checked after every run (0 wrong rows in all 30 runs: rows nobody wrote are unchanged, written rows were last written by
+   a committed writer that owns them). This does NOT prove a correct rollback: without the restore step it still finds 0 wrong rows, because
+   the restarted writer writes the same rows again.
 
 4) Synchronization (which data is shared between threads and why it is safe):
    - isRolledBack is an AtomicBoolean: set by another thread (the "wounder"), read by its owner -> the owner always sees the wound.
@@ -105,7 +109,7 @@ When it sees the flag it returns false, rollback() restores the before images an
 Changes compared to the first version of Task 2 (all marked with "CHANGED" comments in the code):
 - Timestamp = start of the transaction (Writer.run(), each Reader query, in both variants), kept across restarts. Before, writers got it when the
   object was created and the reader only in favor old, so whether the reader's first query was older or younger than the writers depended on thread
-  timing. Now the results are reproducible (same rollback counts in every run).
+  timing. Now the results are reproducible (almost the same rollback counts in every run).
   Side effect: favor old READ_COMMITED got slower (first version: ~3.5 s with 6-11 writer rollbacks, measured 2026-12-16), because the reader's first
   query is now always the oldest and wins every conflict (see above). This is what "favor old" means; we keep it and show it as a result.
 - Rollback counters (writerRollbacks / readerRollbacks), printed at the end of run(), as evidence that aborts happen and are handled.
