@@ -1,0 +1,64 @@
+Benchmarks done with standard settings (10numTasks (which is also threads in main), 100numQueriesPerTask, 5.000.000 numTuples, 50.0f maxValue):
+(Time = Entire task execution time, Time in [] = Avg run time of reader queries | num of queries | num of un commited data | num of non repeatable reads | Failed lock attempts | Writer rollbacks | Reader rollbacks)
+
+
+REPEATABLE_READ:
+10 numQueriesPerTask:
+
+0 = no sleep (yield) = 705 ms [308 ms | 2 queries | 2225819 Failed lock attempts | 0 Writer rollbacks | 0 Reader rollbacks] / 714 ms [316 ms | 2 q | 1990514 fla | 0 wb | 0 rb] / 710 ms [314 ms | 2 q | 2083246 fla | 0 wb | 0 rb] = 710 ms [313 ms | 2 q | 2099860 fla | 0 wb | 0 rb]
+
+1 = fixed WAIT_MS (1 ms) = 704 ms [305 ms | 2 queries | 179 Failed lock attempts | 0 Writer rollbacks | 0 Reader rollbacks] / 702 ms [305 ms | 2 q | 183 fla | 0 wb | 0 rb] / 706 ms [331 ms | 2 q | 185 fla | 0 wb | 0 rb] = 704 ms [314 ms | 2 q | 182 fla | 0 wb | 0 rb]
+
+1 = fixed WAIT_MS (10 ms) = 1706 ms [184 ms | 9 queries | 126 Failed lock attempts | 0 Writer rollbacks | 0 Reader rollbacks] / 1005 ms [239 ms | 4 q | 61 fla | 0 wb | 0 rb] / 1417 ms [195 ms | 7 q | 99 fla | 0 wb | 0 rb] = 1376 ms [206 ms | 7 q | 96 fla | 0 wb | 0 rb]
+
+1 = fixed WAIT_MS (50 ms) = 705 ms [305 ms | 2 queries | 7 Failed lock attempts | 0 Writer rollbacks | 0 Reader rollbacks] / 2315 ms [174 ms | 13 q | 39 fla | 0 wb | 0 rb] / 705 ms [310 ms | 2 q | 7 fla | 0 wb | 0 rb] = 1242 ms [263 ms | 6 q | 18 fla | 0 wb | 0 rb]
+
+2 = random [0, WAIT_MS] (1 ms) = 604 ms [301 ms | 2 queries | 356 Failed lock attempts | 0 Writer rollbacks | 0 Reader rollbacks] / 402 ms [360 ms | 1 q | 0 fla | 0 wb | 0 rb] / 705 ms [334 ms | 2 q | 343 fla | 0 wb | 0 rb] = 570 ms [332 ms | 2 q | 233 fla | 0 wb | 0 rb]
+
+2 = random [0, WAIT_MS] (10 ms) = 736 ms [322 ms | 2 queries | 61 Failed lock attempts | 0 Writer rollbacks | 0 Reader rollbacks] / 704 ms [304 ms | 2 q | 58 fla | 0 wb | 0 rb] / 702 ms [326 ms | 2 q | 62 fla | 0 wb | 0 rb] = 714 ms [317 ms | 2 q | 60 fla | 0 wb | 0 rb]
+
+2 = random [0, WAIT_MS] (50 ms) = 404 ms [357 ms | 1 queries | 0 Failed lock attempts | 0 Writer rollbacks | 0 Reader rollbacks] / 705 ms [331 ms | 2 q | 11 fla | 0 wb | 0 rb] / 402 ms [355 ms | 1 q | 0 fla | 0 wb | 0 rb] = 504 ms [348 ms | 1 q | 4 fla | 0 wb | 0 rb]
+
+3 = exponential backoff with jitter = 404 ms [357 ms | 1 queries | 0 Failed lock attempts | 0 Writer rollbacks | 0 Reader rollbacks] / 1219 ms [202 ms | 6 q | 29 fla | 0 wb | 0 rb] / 403 ms [361 ms | 1 q | 0 fla | 0 wb | 0 rb] = 675 ms [307 ms | 3 q | 10 fla | 0 wb | 0 rb]
+
+
+REPEATABLE_READ:
+100 numQueriesPerTask:
+
+0 = no sleep (yield) = 2516 ms [1238 ms | 2 queries | 5369395 Failed lock attempts | 0 Writer rollbacks | 0 Reader rollbacks] / 2516 ms [1250 ms | 2 q | 2941541 fla | 0 wb | 0 rb] / 2507 ms [1252 ms | 2 q | 5072251 fla | 0 wb | 0 rb] = 2513 ms [1247 ms | 2 q | 4461062 fla | 0 wb | 0 rb]
+
+1 = fixed WAIT_MS (1 ms) = 2604 ms [1272 ms | 2 queries | 1325 Failed lock attempts | 0 Writer rollbacks | 0 Reader rollbacks] / 2523 ms [1234 ms | 2 q | 1306 fla | 0 wb | 0 rb] / 2551 ms [1259 ms | 2 q | 1328 fla | 0 wb | 0 rb] = 2559 ms [1255 ms | 2 q | 1320 fla | 0 wb | 0 rb]
+
+1 = fixed WAIT_MS (10 ms) = 4138 ms [683 ms | 6 queries | 543 Failed lock attempts | 0 Writer rollbacks | 0 Reader rollbacks] / 2526 ms [1246 ms | 2 q | 243 fla | 0 wb | 0 rb] / 4228 ms [598 ms | 7 q | 402 fla | 0 wb | 0 rb] = 3631 ms [842 ms | 5 q | 396 fla | 0 wb | 0 rb]
+
+1 = fixed WAIT_MS (50 ms) = 2514 ms [1236 ms | 2 queries | 27 Failed lock attempts | 0 Writer rollbacks | 0 Reader rollbacks] / 4321 ms [537 ms | 8 q | 88 fla | 0 wb | 0 rb] / 2514 ms [1230 ms | 2 q | 52 fla | 0 wb | 0 rb] = 3116 ms [1001 ms | 4 q | 56 fla | 0 wb | 0 rb]
+
+2 = random [0, WAIT_MS] (1 ms) = 2511 ms [1219 ms | 2 queries | 2786 Failed lock attempts | 0 Writer rollbacks | 0 Reader rollbacks] / 2516 ms [1211 ms | 2 q | 2777 fla | 0 wb | 0 rb] / 2519 ms [1243 ms | 2 q | 1391 fla | 0 wb | 0 rb] = 2515 ms [1224 ms | 2 q | 2318 fla | 0 wb | 0 rb]
+
+2 = random [0, WAIT_MS] (10 ms) = 2514 ms [1216 ms | 2 queries | 470 Failed lock attempts | 0 Writer rollbacks | 0 Reader rollbacks] / 2509 ms [1227 ms | 2 q | 443 fla | 0 wb | 0 rb] / 3832 ms [950 ms | 4 q | 654 fla | 0 wb | 0 rb] = 2952 ms [1131 ms | 3 q | 522 fla | 0 wb | 0 rb]
+
+2 = random [0, WAIT_MS] (50 ms) = 2517 ms [1237 ms | 2 queries | 59 Failed lock attempts | 0 Writer rollbacks | 0 Reader rollbacks] / 4932 ms [405 ms | 12 q | 277 fla | 0 wb | 0 rb] / 5935 ms [489 ms | 12 q | 316 fla | 0 wb | 0 rb] = 4461 ms [710 ms | 9 q | 217 fla | 0 wb | 0 rb]
+
+3 = exponential backoff with jitter = 3024 ms [490 ms | 6 queries | 77 Failed lock attempts | 0 Writer rollbacks | 0 Reader rollbacks] / 5534 ms [306 ms | 18 q | 288 fla | 0 wb | 0 rb] / 2531 ms [1247 ms | 2 q | 91 fla | 0 wb | 0 rb] = 3696 ms [681 ms | 9 q | 152 fla | 0 wb | 0 rb]
+
+
+REPEATABLE_READ:
+1000 numQueriesPerTask:
+
+0 = no sleep (yield) = 32439 ms [10784 ms | 3 queries | 32539730 Failed lock attempts | 0 Writer rollbacks | 0 Reader rollbacks] / 32453 ms [10795 ms | 3 q | 31378872 fla | 0 wb | 0 rb] / 32347 ms [10753 ms | 3 q | 31755016 fla | 0 wb | 0 rb] = 32413 ms [10777 ms | 3 q | 31891206 fla | 0 wb | 0 rb]
+
+1 = fixed WAIT_MS (1 ms) = 32664 ms [8149 ms | 4 queries | 18165 Failed lock attempts | 0 Writer rollbacks | 0 Reader rollbacks] / 32478 ms [10813 ms | 3 q | 23870 fla | 0 wb | 0 rb] / 32557 ms [8136 ms | 4 q | 18296 fla | 0 wb | 0 rb] = 32566 ms [9033 ms | 4 q | 20110 fla | 0 wb | 0 rb]
+
+1 = fixed WAIT_MS (10 ms) = 54542 ms [6051 ms | 9 queries | 12206 Failed lock attempts | 0 Writer rollbacks | 0 Reader rollbacks] / 33258 ms [3686 ms | 9 q | 9250 fla | 0 wb | 0 rb] / 44615 ms [2971 ms | 15 q | 9012 fla | 0 wb | 0 rb] = 44138 ms [4236 ms | 11 q | 10156 fla | 0 wb | 0 rb]
+
+1 = fixed WAIT_MS (50 ms) = 61307 ms [406 ms | 151 queries | 3010 Failed lock attempts | 0 Writer rollbacks | 0 Reader rollbacks] / 60546 ms [729 ms | 83 q | 3099 fla | 0 wb | 0 rb] / 42257 ms [578 ms | 73 q | 857 fla | 0 wb | 0 rb] = 54703 ms [571 ms | 102 q | 2322 fla | 0 wb | 0 rb]
+
+2 = random [0, WAIT_MS] (1 ms) = 32470 ms [10822 ms | 3 queries | 47799 Failed lock attempts | 0 Writer rollbacks | 0 Reader rollbacks] / 43294 ms [8656 ms | 5 q | 90464 fla | 0 wb | 0 rb] / 32751 ms [6535 ms | 5 q | 36504 fla | 0 wb | 0 rb] = 36171 ms [8671 ms | 4 q | 58256 fla | 0 wb | 0 rb]
+
+2 = random [0, WAIT_MS] (10 ms) = 32859 ms [5474 ms | 6 queries | 6081 Failed lock attempts | 0 Writer rollbacks | 0 Reader rollbacks] / 44436 ms [3411 ms | 13 q | 10122 fla | 0 wb | 0 rb] / 33365 ms [3700 ms | 9 q | 6032 fla | 0 wb | 0 rb] = 36887 ms [4195 ms | 9 q | 7412 fla | 0 wb | 0 rb]
+
+2 = random [0, WAIT_MS] (50 ms) = 43517 ms [8688 ms | 5 queries | 4265 Failed lock attempts | 0 Writer rollbacks | 0 Reader rollbacks] / 44706 ms [3187 ms | 14 q | 3472 fla | 0 wb | 0 rb] / 35506 ms [1478 ms | 24 q | 1463 fla | 0 wb | 0 rb] = 41243 ms [4451 ms | 14 q | 3067 fla | 0 wb | 0 rb]
+
+3 = exponential backoff with jitter = 47415 ms [2493 ms | 19 queries | 2116 Failed lock attempts | 0 Writer rollbacks | 0 Reader rollbacks] / 33663 ms [3052 ms | 11 q | 1278 fla | 0 wb | 0 rb] / 61459 ms [1096 ms | 56 q | 4481 fla | 0 wb | 0 rb] = 47512 ms [2214 ms | 29 q | 2625 fla | 0 wb | 0 rb]
+
+

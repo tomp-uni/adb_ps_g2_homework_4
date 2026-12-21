@@ -1,0 +1,38 @@
+Benchmarks done with standard settings (10numTasks (which is also threads in main), 100numQueriesPerTask, 5.000.000 numTuples, 50.0f maxValue):
+(Time = Entire task execution time, Time in [] = Avg run time of reader queries | num of queries | num of un commited data | num of non repeatable reads | Writer rollbacks | Reader rollbacks)
+
+REPEATABLE_READ:
+10 numQueriesPerTask:
+
+Favor Old Tasks:
+
+Run = 905 ms [296 ms | 3 queries | 20 Writer rollbacks | 2 Reader rollbacks] / 905 ms [292 ms | 3 q | 20 wb | 2 rb] / 912 ms [304 ms | 3 q | 20 wb | 2 rb] = 907 ms [297 ms | 3 q | 20 wb | 2 rb]
+
+Favor New Tasks:
+
+Run = 402 ms [367 ms | 1 query | 0 Writer rollbacks | 3 Reader rollbacks] / 404 ms [365 ms | 1 q | 0 wb | 3 rb] / 405 ms [371 ms | 1 q | 0 wb | 3 rb] = 404 ms [368 ms | 1 q | 0 wb | 3 rb] 
+
+
+REPEATABLE_READ:
+100 numQueriesPerTask:
+
+Favor Old Tasks:
+
+Run = 2914 ms [954 ms | 3 queries | 21 Writer rollbacks | 5 Reader rollbacks] / 2920 ms [958 ms | 3 q | 21 wb | 5 rb] / 2915 ms [961 ms | 3 q | 22 wb | 5 rb] = 2916 ms [958 ms | 3 q | 21 wb | 5 rb]
+
+Favor New Tasks:
+
+Run = 2415 ms [2343 ms | 1 query | 0 Writer rollbacks | 5 Reader rollbacks] / 2418 ms [2353 ms | 1 q | 0 wb | 5 rb] / 2418 ms [2351 ms | 1 q | 0 wb | 5 rb] = 2417 ms [2349 ms | 1 q | 0 wb | 5 rb] 
+
+
+REPEATABLE_READ:
+1000 numQueriesPerTask:
+
+Favor Old Tasks:
+
+Run = 41559 ms [13832 ms | 3 queries | 28 Writer rollbacks | 20 Reader rollbacks] / 41509 ms [13820 ms | 3 q | 27 wb | 20 rb] / 41419 ms [13803 ms | 3 q | 28 wb | 20 rb] = 41496 ms [13818 ms | 3 q | 28 wb | 20 rb]
+
+
+Favor New Tasks:
+
+Run = 24823 ms [24769 ms | 1 query | 1 Writer rollbacks | 9 Reader rollbacks] / 24791 ms [24782 ms | 1 q | 1 wb | 9 rb] / 24817 ms [24807 ms | 1 q | 1 wb | 9 rb] = 24810 ms [24786 ms | 1 q | 1 wb | 9 rb]

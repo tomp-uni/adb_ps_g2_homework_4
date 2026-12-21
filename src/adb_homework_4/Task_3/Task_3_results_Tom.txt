@@ -34,7 +34,7 @@ REPEATABLE_READ:
 
 2 = random [0, WAIT_MS] (10 ms) = 2514 ms [1216 ms | 2 queries | 470 Failed lock attempts | 0 Writer rollbacks | 0 Reader rollbacks] / 2509 ms [1227 ms | 2 q | 443 fla | 0 wb | 0 rb] / 3832 ms [950 ms | 4 q | 654 fla | 0 wb | 0 rb] = 2952 ms [1131 ms | 3 q | 522 fla | 0 wb | 0 rb]
 
-2 = random [0, WAIT_MS] (50 ms) = 2517 ms [1237 ms | 2 queries | 59 Failed lock attempts | 0 Writer rollbacks | 0 Reader rollbacks] / 4932 ms [405 ms | 12 q | 277 fla | 0 wb | 0 rb] / 5935 ms [489 ms | 12 q | 316 fla | 0 wb | 0 rb] = 4461 ms [710 ms | 7 q | 217 fla | 0 wb | 0 rb]
+2 = random [0, WAIT_MS] (50 ms) = 2517 ms [1237 ms | 2 queries | 59 Failed lock attempts | 0 Writer rollbacks | 0 Reader rollbacks] / 4932 ms [405 ms | 12 q | 277 fla | 0 wb | 0 rb] / 5935 ms [489 ms | 12 q | 316 fla | 0 wb | 0 rb] = 4461 ms [710 ms | 9 q | 217 fla | 0 wb | 0 rb]
 
 3 = exponential backoff with jitter = 3024 ms [490 ms | 6 queries | 77 Failed lock attempts | 0 Writer rollbacks | 0 Reader rollbacks] / 5534 ms [306 ms | 18 q | 288 fla | 0 wb | 0 rb] / 2531 ms [1247 ms | 2 q | 91 fla | 0 wb | 0 rb] = 3696 ms [681 ms | 9 q | 152 fla | 0 wb | 0 rb]
 
