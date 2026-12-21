@@ -1,0 +1,25 @@
+Benchmarks done with standard settings (10numTasks (which is also threads in main), 100numQueriesPerTask, 5.000.000 numTuples, 50.0f maxValue):
+(Time = Entire task execution time, Time in [] = Avg run time of reader queries | num of queries | num of un commited data | num of non repeatable reads | Writer rollbacks | Reader rollbacks)
+
+Favor Old Tasks:
+
+USE_TABLE_LOCKS = 10871 ms [3600 ms | 3 queries | 0 Writer rollbacks | 0 Reader rollbacks] / 10854 ms [3596 ms | 3 q | 0 wb | 0 rb] / 10866 ms [3601 ms | 3 q | 0 wb | 0 rb] = 10864 ms [3599 ms | 3 q | 0 wb | 0 rb]
+
+REPEATABLE_READ = 2914 ms [954 ms | 3 queries | 21 Writer rollbacks | 5 Reader rollbacks] / 2920 ms [958 ms | 3 q | 21 wb | 5 rb] / 2915 ms [961 ms | 3 q | 22 wb | 5 rb] = 2916 ms [958 ms | 3 q | 21 wb | 5 rb]
+
+READ_COMMITED = 4331 ms [1419 ms | 3 queries | 14 non repeatable reads | 134 Writer rollbacks | 0 Reader rollbacks] / 4325 ms [1418 ms | 3 q | 14 nrr | 136 wb | 0 rb] / 4220 ms [1394 ms | 3 q | 14 nrr | 124 wb | 0 rb] = 4292 ms [1410 ms | 3 q | 14 nrr | 131 wb | 0 rb]
+
+READ_UN_COMMITTED = 2216 ms [23 ms | 91 queries | 46025 un commited | 497 non repeatable reads| 0 Writer rollbacks | 0 Reader rollbacks] / 2217 ms [23 ms | 90 q | 45548 uc | 491 nrr | 0 wb | 0 rb] / 2213 ms [23 ms | 90 q | 45430 uc | 495 nrr | 0 wb | 0 rb] = 2215 ms [23 ms | 90 q | 45668 uc | 494 nrr | 0 wb | 0 rb]
+
+
+Favor New Tasks:
+
+USE_TABLE_LOCKS = 10861 ms [3605 ms | 3 queries | 0 Writer rollbacks | 0 Reader rollbacks] / 10868 ms [3604 ms | 3 q | 0 wb | 0 rb] / 10872 ms [3606 ms | 3 q | 0 wb | 0 rb] = 10867 ms [3605 ms | 3 q | 0 wb | 0 rb]
+
+REPEATABLE_READ = 2415 ms [2343 ms | 1 query | 0 Writer rollbacks | 5 Reader rollbacks] / 2418 ms [2353 ms | 1 q | 0 wb | 5 rb] / 2418 ms [2351 ms | 1 q | 0 wb | 5 rb] = 2417 ms [2349 ms | 1 q | 0 wb | 5 rb] -> Only one read query because writer instances are prefered in all isolation levels. Since younger writers are prefered in this setting, the conflicts get more severe.
+
+READ_COMMITED = 2430 ms [2379 ms | 1 query | 14 non repeatable reads | 0 Writer rollbacks | 0 Reader rollbacks] / 2414 ms [2353 ms | 1 q | 14 nrr | 0 wb | 0 rb] / 2415 ms [2355 ms | 1 q | 14 nrr | 0 wb | 0 rb] = 2420 ms [2362 ms | 1 q | 14 nrr | 0 wb | 0 rb]
+
+READ_UN_COMMITTED = 2215 ms [23 ms | 91 queries | 45766 un commited | 507 non repeatable reads | 0 Writer rollbacks | 0 Reader rollbacks] / 2215 ms [23 ms | 91 q | 45841 uc | 506 nrr | 0 wb | 0 rb] / 2215 ms [23 ms | 91 q | 45559 uc | 486 nrr | 0 wb | 0 rb] = 2215 ms [23 ms | 91 q | 45722 uc | 500 nrr | 0 wb | 0 rb]
+
+

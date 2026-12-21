@@ -1,0 +1,13 @@
+Benchmarks done with standard settings (10numTasks (which is also threads in main), 100numQueriesPerTask, 5.000.000 numTuples, 50.0f maxValue):
+(Time = Entire task execution time, Time in [] = Avg run time of reader queries | num of queries | num of un commited data | num of non repeatable reads | Deadlocks | Writer rollbacks | Reader rollbacks)
+
+USE_TABLE_LOCKS = 10863 ms [3593 ms | 3 queries | 0 Deadlocks | 0 Writer rollbacks | 0 Reader rollbacks] / 10861 ms [3594 ms | 3 q | 0 d | 0 wb | 0 rb] / 10866 ms [3592 ms | 3 q | 0 d | 0 wb | 0 rb] = 10863 ms [3593 ms | 3 q | 0 d | 0 wb | 0 rb]
+
+REPEATABLE_READ = 2762 ms [1365 ms | 2 queries | 8 Deadlocks | 7 Writer rollbacks | 1 Reader rollbacks] / 2720 ms [1342 ms | 2 q | 8 d | 7 wb | 1 rb] / 2760 ms [1361 ms | 2 q |  8 d | 7 wb | 1 rb] = 2747 ms [1356 ms | 2 q | 8 d | 7 wb | 1 rb]
+
+READ_COMMITED = 2414 ms [2358 ms | 1 query | 14 non repeatable reads | 0 Deadlocks | 0 Writer rollbacks | 0 Reader rollbacks] / 2441 ms [2387 ms | 1 q | 14 nrr | 0 d | 0 wb | 0 rb] / 2413 ms [2353 ms | 1 q | 26 nrr | 0 d | 0 wb | 0 rb] = 2423 ms [2427 ms | 1 q | 18 nrr | 0 d | 0 wb | 0 rb]
+
+READ_UN_COMMITTED = 2414 ms [24 ms | 90 queries | 45529 un commited | 496 non repeatable reads| 0 Deadlocks | 0 Writer rollbacks | 0 Reader rollbacks] / 2213 ms [22 ms | 94 q | 47148 uc | 524 nrr | 0 d | 0 wb | 0 rb] / 2215 ms [23 ms | 92 q | 46409 uc | 482 nrr | 0 d | 0 wb | 0 rb] = 2281 ms [23 ms | 92 q | 46362 uc | 501 nrr | 0 d | 0 wb | 0 rb]
+
+
+

@@ -1,0 +1,10 @@
+Benchmarks done with standard settings (10numTasks (which is also threads in main), 100numQueriesPerTask, 5.000.000 numTuples, 50.0f maxValue):
+(Time = Entire task execution time, Time in [] = Avg run time of reader queries | num of queries | num of un commited data | num of non repeatable reads)
+
+USE_TABLE_LOCKS = 11073 ms [3660 ms | 3 queries] / 11038 ms [3656 ms | 3 q] / 11059 ms [3659 ms | 3  q] = 11057 ms [3658 ms | 3 q]
+
+REPEATABLE_READ = standard settings resulted in indefinite deadlocks, NaN.
+
+READ_COMMITED = 2472 ms [2379 ms | 1 query | 26 non repeatable reads] / 2463 ms [2388 ms | 1 q | 26 nrr] / 2415 ms [2394 ms | 1 q | 26 nrr] = 2450 ms [2387 ms | 1 q | 26 nrr]
+
+READ_UN_COMMITTED = 2214 ms [23 ms | 93 queries | 46867 un commited | 504 non repeatable reads] / 2215 ms [23 ms | 93 q | 46839 uc | 487 nrr] / 2213 ms [23 ms | 92 q | 46874 uc | 485 nrr] = 2214 ms [23 ms | 93 q | 46860 uc | 492 nrr]
